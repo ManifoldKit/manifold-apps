@@ -1,5 +1,14 @@
 # manifold-apps
 
+> **Maintenance paused — 13 December 2026.** This project is inactive. The
+> published code and documentation remain available as historical reference,
+> provided as-is under the [MIT license](LICENSE). Forks and adaptations
+> are welcome under those terms. There is no timetable for upstream reviews,
+> merges, fixes, releases, compatibility updates, or security responses.
+> See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) for the
+> current contribution and security-support status. Technical documentation below
+> describes the published implementation, not an ongoing maintenance commitment.
+
 The flagship Manifold reference app for iOS and macOS, built the way a real
 adopter would build it: by consuming
 [ManifoldKit](https://github.com/ManifoldKit/ManifoldKit) and its companions
@@ -67,18 +76,19 @@ published dependency pins.
 
 ## Manifold Studio direction
 
-The planned **Manifold Studio** is a separate SwiftPM server daemon and browser
+The historical **Manifold Studio** plan describes a separate SwiftPM server daemon and browser
 workbench for advanced ManifoldKit demonstrations, diagnostics, benchmarks,
 and presentation of external `manifold-eval` evidence. It is not the macOS app
 target and does not own a second inference or evaluation implementation.
 
 See [`docs/plans/manifold-and-studio.md`](docs/plans/manifold-and-studio.md) for
 the accepted architecture, spike results, upstream prerequisites, staged
-delivery plan, and model-routing retrospective.
+delivery plan, and model-routing retrospective. This backlog is paused and has
+no delivery timetable.
 
 ## TestFlight releases
 
-Manifold `0.1.0` is an internal TestFlight release, not a public App Store
-launch. The signed archive, upload, physical-device gate, and acceptance
-checklist are documented in [`RELEASE.md`](RELEASE.md). A `0.1.0` tag is cut
-only after the uploaded build passes that real-device checklist.
+The historical Manifold `0.1.0` release process targeted internal TestFlight,
+not a public App Store launch. The signed archive, upload, physical-device gate,
+and acceptance checklist remain documented in [`RELEASE.md`](RELEASE.md).
+There is no commitment to further uploads, tags, or releases during the pause.
