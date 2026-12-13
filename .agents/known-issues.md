@@ -287,3 +287,17 @@ failed result, move only that staged file out of the task-owned build product,
 and rerun the complete unchanged gate so Xcode signs a clean app before launch.
 Do not disable signing or claim the failed invocation ran any tests. This is a
 local Debug workaround, not a Release/archive packaging qualification.
+
+
+## Incremental signed builds must preserve Metal-library signature attributes
+
+A normal unsigned `make build` followed by signed `build-for-testing` exposed
+an important distinction in the MLX staging fix: generic `mlx.metallib` code
+signatures live in extended attributes, so signing can leave the file bytes
+unchanged. A byte-and-mode equality fast path left the old unsigned runtime
+copies in place and the outer app's CodeSign failed before tests could run.
+The Mac post-build phase now always copies the signed source with its metadata,
+checks identical bytes and mode, and verifies each destination signature before
+Xcode signs the app. The packaging regression exercises that exact unsigned to
+signed transition with a real Metal library. Preserve the failed build as a red;
+do not bypass outer codesigning or remove the shader to make this gate pass.

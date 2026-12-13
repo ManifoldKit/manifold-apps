@@ -274,13 +274,13 @@ final class TurnLoopActionUITests: XCTestCase {
         timeout: TimeInterval
     ) -> Bool {
         #if os(macOS)
-        // AppKit exposes chat-conversation as a Group without its SwiftUI
-        // accessibility value. Match the exact visible assistant response and
-        // require generation to have stopped instead of querying Other.
+        // Require both the app-owned atomic completion and the rendered reply.
+        // A transient non-empty streaming bubble alone is not completion.
         let response = app.descendants(matching: .any).matching(
             NSPredicate(format: "label == %@", "Assistant said: \(answer)")
         ).firstMatch
-        let completed = response.waitForExistence(timeout: timeout)
+        let completed = waitForCompletedChatTurn(app: app, timeout: timeout) == "Response complete: \(answer)"
+            && response.waitForExistence(timeout: timeout)
             && XCTWaiter.wait(
                 for: [XCTNSPredicateExpectation(
                     predicate: NSPredicate(format: "exists == false"),

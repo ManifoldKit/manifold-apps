@@ -31,6 +31,7 @@ extension XCTestCase {
     @discardableResult
     func launchApp(
         additionalArguments: [String] = [],
+        environment: [String: String] = [:],
         file: StaticString = #filePath,
         line: UInt = #line
     ) -> XCUIApplication {
@@ -38,6 +39,7 @@ extension XCTestCase {
         app.launchArguments += ["--uitesting"]
         app.launchArguments += additionalArguments
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+        app.launchEnvironment.merge(environment) { _, supplied in supplied }
         app.launch()
         #if os(macOS)
         // XCUIApplication termination can persist an intentional "all windows
@@ -285,15 +287,23 @@ extension XCTestCase {
         app: XCUIApplication,
         timeout: TimeInterval
     ) -> String? {
-        let conversation = app.otherElements["chat-conversation"]
+        let conversation = app.descendants(matching: .any).matching(identifier: "chat-conversation").firstMatch
         guard conversation.waitForExistence(timeout: 5) else { return nil }
 
+        #if os(macOS)
+        let completed = NSPredicate(format: "label BEGINSWITH 'Chat conversation. Response complete:'")
+        #else
         let completed = NSPredicate(format: "value BEGINSWITH 'Response complete:'")
+        #endif
         let expectation = XCTNSPredicateExpectation(predicate: completed, object: conversation)
         guard XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed else {
             return nil
         }
+        #if os(macOS)
+        return String(conversation.label.dropFirst("Chat conversation. ".count))
+        #else
         return conversation.value as? String
+        #endif
     }
 
     func waitForChatTurnValue(
@@ -301,10 +311,14 @@ extension XCTestCase {
         app: XCUIApplication,
         timeout: TimeInterval
     ) -> Bool {
-        let conversation = app.otherElements["chat-conversation"]
+        let conversation = app.descendants(matching: .any).matching(identifier: "chat-conversation").firstMatch
         guard conversation.waitForExistence(timeout: 5) else { return false }
 
+        #if os(macOS)
+        let predicate = NSPredicate(format: "label == %@", "Chat conversation. \(expectedValue)")
+        #else
         let predicate = NSPredicate(format: "value == %@", expectedValue)
+        #endif
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: conversation)
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
     }

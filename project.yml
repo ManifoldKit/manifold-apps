@@ -18,7 +18,7 @@ packages:
     minorVersion: 0.80.2
   ManifoldMLX:
     url: https://github.com/ManifoldKit/manifold-mlx
-    minorVersion: 0.6.6
+    minorVersion: 0.6.7
   ManifoldLlama:
     url: https://github.com/ManifoldKit/manifold-llama
     minorVersion: 0.4.11
@@ -121,6 +121,10 @@ targets:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: "-"
     postBuildScripts:
+      - name: Sign and stage MLX Metal library
+        basedOnDependencyAnalysis: false
+        script: |
+          "$SRCROOT/scripts/stage-mac-metallib.sh"
       - name: Record source revision in Info.plist
         basedOnDependencyAnalysis: false
         script: |
@@ -165,10 +169,16 @@ targets:
   ManifoldMacUITests:
     type: bundle.ui-testing
     platform: macOS
+    preBuildScripts:
+      - name: Verify MLX shader packaging
+        basedOnDependencyAnalysis: false
+        script: |
+          python3 "$SRCROOT/scripts/test-stage-mac-metallib.py"
     sources:
       - MacUITests
       - ManifoldUITests/UITestHelpers.swift
       - ManifoldUITests/TurnLoopActionUITests.swift
+      - Shared/App/SessionStateQueue.swift
     dependencies:
       - target: ManifoldMac
     settings:

@@ -68,6 +68,21 @@ and complete the system's **Enable UI Automation** prompt if it appears. See
 [Mac UI test startup troubleshooting](.agents/known-issues.md#mac-ui-test-startup-can-wait-for-authorization)
 if XCTest times out before the cases start.
 
+## Session and Mac packaging reliability
+
+Startup discovers installed local models before resolving the saved conversation's
+selection. Model/endpoint changes and scene deactivation queue a settings save;
+app-owned saves and session switches remain ordered across persistence awaits.
+Restored selections use the core runtime's existing load dispatch, rather than a
+second startup load.
+
+The Mac build signs the bundled MLX shader first, then stages identical readable
+copies at the runtime lookup locations before Xcode seals the app. The complete
+test gate checks this with disposable real Metal libraries, including signature
+verification, unsigned-to-signed incremental builds, stale-copy repair and failure
+paths. These checks also run while
+building the Mac UI-test target in CI.
+
 ## ManifoldKit compatibility canary
 
 The optional [core compatibility canary](docs/core-canary.md) builds this app

@@ -61,6 +61,79 @@ final class MacLocalModelUITests: XCTestCase {
     }
 
     @MainActor
+    func testSelectedLocalModelRestoresWithoutSendingAMessage() throws {
+        let storeID = UUID().uuidString
+        app.terminate()
+        app = launchPersistedLocalStore(storeID)
+        openModelSwitcher()
+        let row = descendant(in: app.descendants(matching: .any)["model-switcher-list"], containing: "Mac Persisted MLX")
+        XCTAssertTrue(waitForHittable(row, timeout: 10))
+        row.click()
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitForChatInputReady(app: app, timeout: 20))
+        XCTAssertEqual(assistantBubbles().count, 0, "No turn may save the selection on this regression path")
+
+        app.terminate()
+        app = launchPersistedLocalStore(storeID)
+        assertPersistedLocalSelection()
+        XCTAssertEqual(assistantBubbles().count, 0)
+    }
+
+    @MainActor
+    func testLocalModelAndConversationRestoreAcrossColdRelaunch() throws {
+        let storeID = UUID().uuidString
+        let marker = "Mac offline relaunch \(storeID)"
+        app.terminate()
+        app = launchPersistedLocalStore(storeID)
+        openModelSwitcher()
+        let row = descendant(in: app.descendants(matching: .any)["model-switcher-list"], containing: "Mac Persisted MLX")
+        loadAndAssertGeneration(row: row, model: "Mac Persisted MLX", backend: "mlx", prompt: marker)
+        XCTAssertNotNil(waitForCompletedChatTurn(app: app, timeout: 20))
+
+        app.terminate()
+        app = launchPersistedLocalStore(storeID)
+        assertPersistedLocalSelection()
+        XCTAssertTrue(
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", marker))
+                .firstMatch.waitForExistence(timeout: 10),
+            "The same disk-backed conversation must restore with its model"
+        )
+        guard let input = findMessageInput(app: app) else {
+            XCTFail("Restored local chat must have a usable composer")
+            return
+        }
+        input.click()
+        input.typeText("Continue after reopening")
+        let send = app.buttons["Send message"]
+        XCTAssertTrue(waitForEnabled(send, timeout: 10))
+        send.click()
+        XCTAssertEqual(
+            waitForCompletedChatTurn(app: app, timeout: 20),
+            "Response complete: Hello from the scripted UI-test backend.",
+            "The cold-restored backend must complete a fresh turn"
+        )
+    }
+
+    @MainActor
+    private func launchPersistedLocalStore(_ storeID: String) -> XCUIApplication {
+        let launched = launchApp(
+            additionalArguments: ["--mac-persisted-local-model-test"],
+            environment: ["MANIFOLD_UI_TEST_STORE_ID": storeID]
+        )
+        openChatDetailIfNeeded(app: launched)
+        return launched
+    }
+
+    @MainActor
+    private func assertPersistedLocalSelection(file: StaticString = #filePath, line: UInt = #line) {
+        let chip = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'chat-model-switcher-chip' AND label CONTAINS[c] %@", "Mac Persisted MLX"
+        )).firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 20), "Saved model must restore before manual reselection", file: file, line: line)
+        XCTAssertTrue(waitForChatInputReady(app: app, timeout: 20), "The restored selection must actually load", file: file, line: line)
+    }
+
+    @MainActor
     private func openModelSwitcher() {
         let chipQuery = app.descendants(matching: .any).matching(
             identifier: "chat-model-switcher-chip"

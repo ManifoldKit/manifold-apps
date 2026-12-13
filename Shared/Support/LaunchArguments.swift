@@ -6,7 +6,7 @@ enum LaunchArguments {
     /// `ManifoldUITests`' `launchApp()`). Selects the deterministic
     /// `ScriptedBackend` inference path and normally an in-memory store.
     /// `MANIFOLD_UI_TEST_STORE_ID` opts a relaunch test into a separate store;
-    /// see `AppEnvironment.bootstrap(storeName:appName:bundleIdentifier:)`.
+    /// see `AppEnvironment.bootstrap(storeName:appName:bundleIdentifier:userDefaults:)`.
     static var isUITesting: Bool {
         CommandLine.arguments.contains("--uitesting")
     }
@@ -31,6 +31,12 @@ enum LaunchArguments {
     /// models or a scripted local-model factory.
     static var runsMacLocalModelTest: Bool {
         isUITesting && CommandLine.arguments.contains("--mac-local-model-test")
+    }
+
+    /// Exercises disk-backed discovery/restoration with scripted inference.
+    /// It requires the normal isolated UI-test store UUID.
+    static var runsMacPersistedLocalModelTest: Bool {
+        isUITesting && CommandLine.arguments.contains("--mac-persisted-local-model-test")
     }
 
     /// Enables the opt-in Manifold Mac hardware gate. Unlike
