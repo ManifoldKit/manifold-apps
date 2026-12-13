@@ -8,6 +8,7 @@ import ManifoldUIModelManagement
 /// from the SwiftUI environment; owns no bootstrap state of its own.
 struct RootView: View {
     @Environment(AppEnvironment.self) private var env
+    @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
@@ -145,16 +146,19 @@ struct RootView: View {
             showCompactDetail()
 
             guard env.viewModel.activeSession?.id != newSession.id else { return }
-            Task { await env.viewModel.switchToSession(newSession) }
+            env.switchToSession(newSession)
         }
         // ModelManagementSheet writes local choices directly to the shared
         // ModelRegistry; cloud selection writes selectedEndpoint. Observe one
         // combined identity rather than each property separately so the
         // synchronous endpoint/model exclusion in ChatViewModel settles before
         // dispatching exactly one latest-wins load intent.
-        .onChange(of: selectedLoadIdentity) { _, selection in
-            guard selection.hasSelection else { return }
-            env.viewModel.dispatchSelectedLoad()
+        .onChange(of: selectedLoadIdentity) { _, _ in
+            env.selectedLoadDidChange()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase != .active else { return }
+            env.saveSessionState()
         }
         .onChange(of: modelManagementViewModel.completedDownloadCount) { _, _ in
             env.viewModel.refreshModels()
@@ -313,8 +317,8 @@ struct RootView: View {
                 // runtime's atomic turn outcome instead of presentation
                 // timing, and gives VoiceOver a concise conversation status.
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel("Chat conversation")
-                .accessibilityValue(chatTurnAccessibilityValue)
+                .accessibilityLabel(chatConversationAccessibilityLabel)
+                .accessibilityValue(chatConversationAccessibilityValue)
                 .accessibilityIdentifier("chat-conversation")
         }
     }
@@ -337,6 +341,24 @@ struct RootView: View {
             // announcing a prior session's error on the new conversation.
             "Idle"
         }
+    }
+
+    private var chatConversationAccessibilityLabel: String {
+        #if os(macOS)
+        // XCTest omits the value of AppKit groups. Put the same atomic turn
+        // outcome in their label so short replies remain observable.
+        "Chat conversation. \(chatTurnAccessibilityValue)"
+        #else
+        "Chat conversation"
+        #endif
+    }
+
+    private var chatConversationAccessibilityValue: String {
+        #if os(macOS)
+        ""
+        #else
+        chatTurnAccessibilityValue
+        #endif
     }
 
     /// The `.chatModelSwitcher(_:)` content — `ChatView` (`ManifoldUI`)
@@ -421,9 +443,6 @@ private struct LoadSelectionIdentity: Equatable {
         self.endpointID = endpointID
     }
 
-    var hasSelection: Bool {
-        modelID != nil || endpointID != nil
-    }
 }
 
 /// Type-erased, `Identifiable` sidebar row wrapping an ``AppFeature``

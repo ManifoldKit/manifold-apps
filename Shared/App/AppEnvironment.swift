@@ -41,6 +41,14 @@ final class AppEnvironment {
     var themePreset: ThemingPreset = .standard
     var sampleToolsEnabled = false
 
+    // The published controller can write its captured session back after an
+    // awaited save. Keep this host's saves and switches in the same queue.
+    private let sessionStateQueue = SessionStateQueue()
+    private var isSwitchingSession = false
+    private var sessionTransitionGeneration: UInt = 0
+    private var handledModelID: UUID?
+    private var handledEndpointID: UUID?
+
     var theme: ManifoldTheme {
         themePreset.theme
     }
@@ -59,6 +67,8 @@ final class AppEnvironment {
         self.toolRegistry = toolRegistry
         self.toolApprovalGate = toolApprovalGate
         self.backgroundIntentHandlerConfiguredAtStartup = backgroundIntentHandlerConfiguredAtStartup
+        handledModelID = viewModel.selectedModel?.id
+        handledEndpointID = viewModel.selectedEndpoint?.id
     }
 
     /// Builds the composition root.
@@ -90,11 +100,13 @@ final class AppEnvironment {
     static func bootstrap(
         storeName: String,
         appName: String,
-        bundleIdentifier: String
+        bundleIdentifier: String,
+        userDefaults: UserDefaults = .standard
     ) async throws -> AppEnvironment {
         let isUITesting = LaunchArguments.isUITesting
         let runsMacRealModelTest = LaunchArguments.runsMacRealModelTest
         let runsIOSRealFoundationTest = LaunchArguments.runsIOSRealFoundationTest
+        let runsMacPersistedLocalModelTest = LaunchArguments.runsMacPersistedLocalModelTest
         let usesEphemeralStore = isUITesting || runsMacRealModelTest
         let persistenceTestRunID = try LaunchArguments.persistenceTestRunID()
         let configuration = ManifoldConfiguration(appName: appName, bundleIdentifier: bundleIdentifier)
@@ -125,6 +137,7 @@ final class AppEnvironment {
         } else if isUITesting
             && !LaunchArguments.runsMacLocalModelTest
             && !runsMacRealModelTest
+            && !runsMacPersistedLocalModelTest
             && !runsIOSRealFoundationTest {
             let backend: any InferenceBackend
             let backendName: String
@@ -207,6 +220,7 @@ final class AppEnvironment {
         if !isUITesting
             || LaunchArguments.runsMacLocalModelTest
             || runsMacRealModelTest
+            || runsMacPersistedLocalModelTest
             || runsIOSRealFoundationTest {
             OllamaBackends.register(with: inferenceService)
             CloudSaaSBackends.register(with: inferenceService)
@@ -218,7 +232,7 @@ final class AppEnvironment {
             // ScriptedBackend rather than constructing MLX/llama engines or
             // touching fixture paths. The real registrars still follow, proving
             // the production companion wiring can coexist with that test seam.
-            if LaunchArguments.runsMacLocalModelTest {
+            if LaunchArguments.runsMacLocalModelTest || runsMacPersistedLocalModelTest {
                 inferenceService.registerBackendFactory { modelType in
                     switch modelType {
                     case .mlx, .gguf:
@@ -233,9 +247,45 @@ final class AppEnvironment {
             LlamaBackends.register(with: inferenceService)
         }
 
+        let modelStorage: ModelStorageService
+        let persistedLocalFixture: ModelInfo?
+        if runsMacPersistedLocalModelTest {
+            guard let persistenceTestRunID else {
+                throw PersistenceTestConfigurationError.invalidRunID
+            }
+            let models = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ManifoldRelaunchTests", isDirectory: true)
+                .appendingPathComponent(persistenceTestRunID.uuidString, isDirectory: true)
+                .appendingPathComponent("Models", isDirectory: true)
+            let fixture = models.appendingPathComponent("Mac-Persisted-MLX", isDirectory: true)
+            try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: true)
+            try Data(#"{"model_type":"llama","hidden_size":64,"num_hidden_layers":2,"num_attention_heads":2,"num_key_value_heads":1,"max_position_embeddings":4096}"#.utf8)
+                .write(to: fixture.appendingPathComponent("config.json"))
+            // Use the public directory parser on real files, without scanning
+            // the maintainer's Documents fallback during this isolated test.
+            try Data(repeating: 0, count: 16).write(to: fixture.appendingPathComponent("model.safetensors"))
+            modelStorage = ModelStorageService(baseDirectory: models)
+            persistedLocalFixture = ModelInfo(mlxDirectory: fixture)
+        } else {
+            modelStorage = ModelStorageService()
+            persistedLocalFixture = nil
+        }
+
+        let sessionPreferences: UserDefaults
+        if let persistenceTestRunID {
+            guard let testDefaults = UserDefaults(
+                suiteName: "com.manifoldkit.UITestSessions.\(persistenceTestRunID.uuidString)"
+            ) else { throw PersistenceTestConfigurationError.unavailableDefaults }
+            sessionPreferences = testDefaults
+        } else {
+            sessionPreferences = userDefaults
+        }
+
         let viewModel = ChatViewModel(
             inferenceService: inferenceService,
+            modelStorage: modelStorage,
             toolApprovalGate: toolApprovalGate,
+            userDefaults: sessionPreferences,
             conversationRuntime: bootstrap.conversationRuntime
         )
         viewModel.configure(bootstrap: bootstrap)
@@ -276,6 +326,22 @@ final class AppEnvironment {
             viewModel.modelRegistry.availableModels = Self.macLocalModelFixtures
         }
 
+        // Session restoration resolves saved model IDs against the catalogue.
+        // Discover first so a local selection survives cold launch instead of
+        // disappearing before the first-run Foundation fallback is considered.
+        if !isUITesting || runsIOSRealFoundationTest || runsMacPersistedLocalModelTest {
+            do {
+                if let persistedLocalFixture {
+                    viewModel.modelRegistry.availableModels = [persistedLocalFixture]
+                } else {
+                    try await viewModel.modelRegistry.refreshAsync()
+                }
+            } catch {
+                viewModel.errorMessage = "Could not discover installed models: \(error.localizedDescription)"
+                Log.inference.error("Startup model discovery failed: \(String(describing: error), privacy: .public)")
+            }
+        }
+
         // `ChatViewModel` does not fetch the consumer-owned EndpointStore
         // automatically. Populate it before session restoration so a saved
         // endpoint ID can resolve, and before first-run loading so the model
@@ -286,15 +352,7 @@ final class AppEnvironment {
             Log.persistence.error("Failed to load cloud endpoints: \(String(describing: error), privacy: .public)")
         }
 
-        let sessionManager: SessionManagerViewModel
-        if let persistenceTestRunID {
-            guard let testDefaults = UserDefaults(
-                suiteName: "com.manifoldkit.UITestSessions.\(persistenceTestRunID.uuidString)"
-            ) else { throw PersistenceTestConfigurationError.unavailableDefaults }
-            sessionManager = SessionManagerViewModel(userDefaults: testDefaults)
-        } else {
-            sessionManager = SessionManagerViewModel()
-        }
+        let sessionManager = SessionManagerViewModel(userDefaults: sessionPreferences)
         await sessionManager.configureAndLoad(bootstrap: bootstrap)
 
         if let restored = await sessionManager.selectInitialSession() {
@@ -318,27 +376,17 @@ final class AppEnvironment {
             }
         }
 
-        if !isUITesting || runsIOSRealFoundationTest {
-            // ModelInfo discovery parses GGUF metadata and sizes MLX trees.
-            // ModelRegistry's async API performs that filesystem work away
-            // from the main actor so a real local catalogue cannot freeze the
-            // Mac launch window before RootView appears.
-            do {
-                try await viewModel.modelRegistry.refreshAsync()
-            } catch {
-                viewModel.errorMessage = "Could not create models directory: \(error.localizedDescription)"
-                Log.inference.error("Startup model discovery failed: \(String(describing: error), privacy: .public)")
-            }
+        let restoredSelection = viewModel.selectedModel != nil || viewModel.selectedEndpoint != nil
+        if (!isUITesting || runsIOSRealFoundationTest || runsMacPersistedLocalModelTest), !restoredSelection {
             viewModel.autoSelectFirstRunModel()
 
-            // Startup owns this load and awaits it. Fire-and-forget
-            // dispatchSelectedLoad() allowed RootView's inbound handoff to race
-            // the unloaded-model guard in ChatViewModel.ingest(_:) (#6 review).
+            // switchToSession dispatches a restored selection's load itself.
+            // Only newly selected first-run/default models need loading here.
             if viewModel.selectedEndpoint != nil {
                 await viewModel.loadSelectedEndpoint()
             } else if viewModel.selectedModel != nil {
                 await viewModel.loadSelectedModel()
-            } else {
+            } else if !runsMacPersistedLocalModelTest {
                 // `autoSelectFirstRunModel()` is deliberately one-shot. A
                 // previous broken launch may already have consumed its flag,
                 // so explicitly retry Foundation when no persisted selection
@@ -378,6 +426,71 @@ final class AppEnvironment {
             viewModel.setAvailableEndpoints(try await bootstrap.endpointStore.fetchEndpoints())
         } catch {
             Log.persistence.error("Failed to refresh cloud endpoints: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// Persists the selected model/endpoint without racing a queued switch.
+    func saveSessionState() {
+        guard !isSwitchingSession,
+              let sessionID = viewModel.activeSession?.id,
+              sessionManager.activeSession?.id == sessionID else { return }
+        let modelID = viewModel.selectedModel?.id
+        let endpointID = viewModel.selectedEndpoint?.id
+        sessionStateQueue.enqueue { [self] in
+            guard viewModel.activeSession?.id == sessionID,
+                  sessionManager.activeSession?.id == sessionID,
+                  viewModel.selectedModel?.id == modelID,
+                  viewModel.selectedEndpoint?.id == endpointID else { return }
+            await viewModel.saveState()
+        }
+    }
+
+    /// Restores publish their own load intent. The root's selection observer
+    /// must only dispatch a new load for a user-originated selection.
+    func selectedLoadDidChange() {
+        guard !isSwitchingSession else { return }
+        let modelID = viewModel.selectedModel?.id
+        let endpointID = viewModel.selectedEndpoint?.id
+        guard modelID != handledModelID || endpointID != handledEndpointID else { return }
+        handledModelID = modelID
+        handledEndpointID = endpointID
+        if modelID != nil || endpointID != nil { viewModel.dispatchSelectedLoad() }
+        saveSessionState()
+    }
+
+    func switchToSession(_ session: ChatSession) {
+        sessionTransitionGeneration &+= 1
+        let generation = sessionTransitionGeneration
+        isSwitchingSession = true
+        sessionStateQueue.enqueue { [self] in
+            guard generation == sessionTransitionGeneration else { return }
+            defer {
+                if generation == sessionTransitionGeneration { isSwitchingSession = false }
+            }
+            guard sessionManager.activeSession?.id == session.id else { return }
+            await viewModel.saveState()
+            guard generation == sessionTransitionGeneration,
+                  sessionManager.activeSession?.id == session.id else { return }
+            do {
+                guard let latest = try await bootstrap.persistenceStores.fetchSession(id: session.id) else {
+                    throw ChatPersistenceError.sessionNotFound(session.id)
+                }
+                guard generation == sessionTransitionGeneration else { return }
+                let restoresSelection = viewModel.availableModels.contains { $0.id == latest.selectedModelID }
+                    || viewModel.availableEndpoints.contains { $0.id == latest.selectedEndpointID }
+                await viewModel.switchToSession(latest)
+                guard generation == sessionTransitionGeneration else { return }
+                handledModelID = viewModel.selectedModel?.id
+                handledEndpointID = viewModel.selectedEndpoint?.id
+                // An empty/unresolvable session has no core restoration load;
+                // preserve a user choice made while its messages were loading.
+                if !restoresSelection, handledModelID != nil || handledEndpointID != nil {
+                    viewModel.dispatchSelectedLoad()
+                }
+            } catch {
+                viewModel.errorMessage = "Could not switch conversations: \(error.localizedDescription)"
+                Log.persistence.error("Session switch failed: \(String(describing: error), privacy: .public)")
+            }
         }
     }
 

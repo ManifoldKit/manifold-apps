@@ -455,7 +455,9 @@ final class MacRealModelUITests: XCTestCase {
         let terminal = XCTNSPredicateExpectation(predicate: NSPredicate { [weak self] _, _ in
             guard let self else { return false }
             if self.hasTurnFailure() { return true }
-            return !stop.exists && regenerate.exists && regenerate.isEnabled
+            let conversation = self.app.descendants(matching: .any).matching(identifier: "chat-conversation").firstMatch
+            return conversation.exists && conversation.label.hasPrefix("Chat conversation. Response complete:")
+                && !stop.exists && regenerate.exists && regenerate.isEnabled
                 && self.assistantReply(after: prompt, in: self.transcriptLabels()) != nil
         }, object: nil)
         let finished = XCTWaiter.wait(for: [terminal], timeout: 180) == .completed

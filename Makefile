@@ -31,6 +31,7 @@ build: generate
 
 test: generate
 	bash ./scripts/test-ios-device.sh --self-test
+	python3 ./scripts/test-stage-mac-metallib.py
 	xcodebuild test \
 		-project Manifold.xcodeproj \
 		-scheme Manifold \

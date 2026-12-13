@@ -92,6 +92,10 @@ the device-only evidence from running.
   `DerivedData/`, `.build/`, and `Package.resolved` are all gitignored —
   regenerate locally with `make generate` after any `project.yml` change; CI
   regenerates it fresh on every run.
+- **Mac shader staging happens before the app signature.** The Mac post-build
+  phase signs the embedded source and stages byte-identical copies. Keep its
+  real-Metal packaging regressions in both `make test` and the Mac UI-test
+  target's pre-build phase, so hosted CI exercises the same guard.
 - **A missing optional Metal toolchain fails before app compilation.** If
   `MLXMetallibPlugin` reports that the Metal toolchain is unavailable, reproduce
   against the unchanged baseline, then install the Xcode component with
